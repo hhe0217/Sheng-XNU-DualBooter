@@ -192,25 +192,60 @@ jobs:
           DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
 
       - name: tools
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
         run: |
-          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
-          LLVM_PREFIX=$(brew --prefix llvm)
-          LLD_PREFIX=$(brew --prefix lld)
+          set -euo pipefail
+          # Use tools already present in the macOS 26 Intel image where possible.
+          # Only these small missing packages need Homebrew (the image already has
+          # Xcode, LLVM 20 libraries, Rust/Rustup, CMake, Ninja, zstd, OpenSSL, pkgconf).
+          brew install dtc mtools bison glslang
           BISON_PREFIX=$(brew --prefix bison)
           # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
           {
             echo "$HOME/.cargo/bin"
             echo "$BISON_PREFIX/bin"
           } >> "$GITHUB_PATH"
+
+          # Official prebuilt LLVM for the UEFI cross-build tools. It is kept in a
+          # private prefix and never added to PATH ahead of Xcode clang.
+          LLVM_PREFIX="$RUNNER_TEMP/llvm-19.1.7-x64"
+          mkdir -p "$LLVM_PREFIX"
+          LLVM_ARCHIVE="$RUNNER_TEMP/llvm-19.1.7-x64.tar.xz"
+          curl -L --fail --retry 3 --connect-timeout 20 -o "$LLVM_ARCHIVE" \
+            https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-macOS-X64.tar.xz
+          tar -xf "$LLVM_ARCHIVE" -C "$LLVM_PREFIX" --strip-components=1
+          rm -f "$LLVM_ARCHIVE"
+          for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy lld-link; do
+            test -x "$LLVM_PREFIX/bin/$name" || { echo "missing downloaded LLVM tool: $name" >&2; exit 1; }
+          done
+
           TOOLCHAIN_DIR="$(pwd)/uefi-toolchain"
           mkdir -p "$TOOLCHAIN_DIR"
           for name in clang llvm-lib llvm-rc llvm-nm llvm-objcopy; do
             ln -sf "$LLVM_PREFIX/bin/$name" "$TOOLCHAIN_DIR/$name"
           done
-          ln -sf "$LLD_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
+          ln -sf "$LLVM_PREFIX/bin/lld-link" "$TOOLCHAIN_DIR/lld-link"
           echo "CLANG_BIN=$TOOLCHAIN_DIR/" >> "$GITHUB_ENV"
+          echo "LLVM_TOOLCHAIN=$LLVM_PREFIX" >> "$GITHUB_ENV"
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
           echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
+
+          # Prebuilt ipsw CLI (avoid building a Go toolchain from source).
+          IPSW_DIR="$RUNNER_TEMP/ipsw-bin"
+          mkdir -p "$IPSW_DIR"
+          IPSW_ARCHIVE="$RUNNER_TEMP/ipsw-cli.tar.gz"
+          curl -L --fail --retry 3 --connect-timeout 20 -o "$IPSW_ARCHIVE" \
+            https://github.com/blacktop/ipsw/releases/download/v3.1.764/ipsw_3.1.764_macOS_x86_64.tar.gz
+          tar -xf "$IPSW_ARCHIVE" -C "$IPSW_DIR"
+          rm -f "$IPSW_ARCHIVE"
+          IPSW_PATH="$(find "$IPSW_DIR" -type f -name ipsw | head -n 1)"
+          [ -n "$IPSW_PATH" ] || { echo "ipsw binary not found in downloaded archive" >&2; exit 1; }
+          chmod +x "$IPSW_PATH"
+          echo "$(dirname "$IPSW_PATH")" >> "$GITHUB_PATH"
+          export PATH="$(dirname "$IPSW_PATH"):$PATH"
 
           RUST_CHANNEL="stable"
           if [ -f "NativeMetal/rust-toolchain.toml" ]; then
@@ -229,7 +264,7 @@ jobs:
           # Fail fast, naming the tool, before building.
           ok=1
           for t in clang xcodebuild make git ninja cmake dtc fdtget fdtput aea compression_tool \
-                   mformat mcopy ipsw unifdef zstd; do
+                   mformat mcopy ipsw unifdef zstd glslangValidator; do
             command -v "$t" >/dev/null || { echo "missing tool: $t"; ok=0; }
           done
           for t in lld-link llvm-lib llvm-rc llvm-nm llvm-objcopy; do
@@ -366,34 +401,6 @@ jobs:
             ${{ steps.refs.outputs.work_dir }}/payload/payload.img
             ${{ steps.refs.outputs.work_dir }}/kernel/kernel.macho
             ${{ steps.refs.outputs.work_dir }}/package.manifest.json
-
-      - name: build dual-boot boot images
-        id: dualboot
-        env:
-          WORK_DIR: ${{ steps.refs.outputs.work_dir }}
-          PATCH_REPORT: ${{ runner.temp }}/unixnu-patch.json
-        run: |
-          STOCK_BOOT="device/.cache/firmware/sheng/porting-inputs/boot.img"
-          if [ ! -f "$STOCK_BOOT" ]; then
-            STOCK_BOOT=$(find device/.cache/firmware -name boot.img -print -quit 2>/dev/null || true)
-          fi
-          [ -f "$STOCK_BOOT" ] || { echo "stock boot.img not found under device/.cache/firmware" >&2; exit 1; }
-          LLVM_BIN="$(brew --prefix llvm)/bin"
-          make -C . selector LLVM_BIN="$LLVM_BIN" AARCH64_CC="$LLVM_BIN/clang"
-          python3 tools/build_dualboot_images.py \
-            --boot-dir "$WORK_DIR/boot" \
-            --stock-boot "$STOCK_BOOT" \
-            --selector firmware/selector/build/selector.bin \
-            --output-dir dualboot-images \
-            --patch-report "$PATCH_REPORT"
-
-      - name: dual-boot images
-        uses: actions/upload-artifact@v4
-        with:
-          name: dualboot-images-${{ inputs.os }}-${{ steps.refs.outputs.effective_page }}${{ inputs.ram == 'all' && '' || format('-{0}', inputs.ram) }}
-          retention-days: 1
-          if-no-files-found: error
-          path: dualboot-images/
 
       - name: build macOS unixnu root image
         if: inputs.os == 'macos'
