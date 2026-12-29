@@ -260,6 +260,17 @@ jobs:
             fi
           done
           "$LLVM_HOST_TOOLS/ld.lld" --version >/dev/null
+          # Fill any llvm-* helper missing from Homebrew llvm@20 (for example
+          # llvm-size/llvm-readelf used by the payload assembler) from LLVM 19,
+          # without overriding the LLVM 20 Mach-O objcopy.
+          for tool in "$LLVM_PREFIX"/bin/llvm-*; do
+            name="$(basename "$tool")"
+            if [ ! -e "$LLVM_HOST_TOOLS/$name" ] && [ -x "$tool" ]; then
+              ln -sf "$tool" "$LLVM_HOST_TOOLS/$name"
+            fi
+          done
+          "$LLVM_HOST_TOOLS/llvm-size" --version >/dev/null
+          "$LLVM_HOST_TOOLS/llvm-readelf" --version >/dev/null
           echo "$LLVM_HOST_TOOLS" >> "$GITHUB_PATH"
           echo "LLVM_HOST_PREFIX=$LLVM_HOST_PREFIX" >> "$GITHUB_ENV"
 
