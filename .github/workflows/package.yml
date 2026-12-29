@@ -256,7 +256,7 @@ jobs:
             https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-macos-universal-release.tar.gz
           tar -xf "$GLSLANG_ARCHIVE" -C "$GLSLANG_DIR"
           rm -f "$GLSLANG_ARCHIVE"
-          GLSLANG_PATH="$(find "$GLSLANG_DIR" -type f -name glslangValidator | head -n 1)"
+          GLSLANG_PATH="$(find "$GLSLANG_DIR" -name glslangValidator | head -n 1)"
           [ -n "$GLSLANG_PATH" ] || { echo "glslangValidator not found in downloaded archive" >&2; exit 1; }
           chmod +x "$GLSLANG_PATH"
           echo "$(dirname "$GLSLANG_PATH")" >> "$GITHUB_PATH"
@@ -357,6 +357,24 @@ jobs:
           if not path.is_file() and os.environ['INIT_DATA'] != 'true':
               raise SystemExit('No saved seed. Supply the ORIGINAL seed for an existing installation, or select init_data for a FIRST installation')
           PY
+
+      - name: prefetch locked Ath12kWifi sources
+        run: |
+          set -euo pipefail
+          mkdir -p device/drivers/Ath12kWifi/deps
+          curl -L --fail --retry 5 --retry-delay 5 --connect-timeout 30 --max-time 180 \
+            -o device/drivers/Ath12kWifi/deps/wpa_supplicant-2.12.tar.gz \
+            https://github.com/hhe0217/Sheng-XNU-DualBooter/releases/download/device-inputs/wpa_supplicant-2.12.tar.gz
+          echo "08e23937e16d0155e55cab2b51f51fbe10d80a1aa91c4e15442645059b737ef6  device/drivers/Ath12kWifi/deps/wpa_supplicant-2.12.tar.gz" | shasum -a 256 -c -
+          for attempt in 1 2 3 4 5; do
+            if python3 device/drivers/Ath12kWifi/tools/fetch-sources.py; then
+              exit 0
+            fi
+            if [ "$attempt" -eq 5 ]; then
+              exit 1
+            fi
+            sleep 20
+          done
 
       - name: package
         working-directory: device
