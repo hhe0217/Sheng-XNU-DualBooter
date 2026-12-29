@@ -58,7 +58,7 @@ on:
         default: ""
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: package-${{ github.ref }}-${{ inputs.os }}-${{ inputs.page_size }}
@@ -394,3 +394,36 @@ jobs:
           retention-days: 1
           if-no-files-found: error
           path: dualboot-images/
+
+      - name: build macOS unixnu root image
+        if: inputs.os == 'macos'
+        env:
+          UNIXNU_UNIQUE_CHIP_ID: ${{ steps.seed-key.outputs.seed }}
+          UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+        run: |
+          python3 tools/make_unixnu_root.py \
+            --unixnu UniXNU \
+            --device device \
+            --os macos-27 \
+            --partition-gib "${{ inputs.macos_partition_gib }}" \
+            --output "$RUNNER_TEMP/unixnu-root.img"
+          ls -lh "$RUNNER_TEMP/unixnu-root.img"
+          sha256sum "$RUNNER_TEMP/unixnu-root.img" | tee "$RUNNER_TEMP/unixnu-root.sha256"
+          mkdir "$RUNNER_TEMP/rootparts"
+          split -b 1800M "$RUNNER_TEMP/unixnu-root.img" "$RUNNER_TEMP/rootparts/unixnu-root.img.part-"
+          cp "$RUNNER_TEMP/unixnu-root.sha256" "$RUNNER_TEMP/rootparts/"
+          df -h
+
+      - name: publish temporary root image chunks
+        if: inputs.os == 'macos' && success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: sheng-root-${{ github.run_id }}
+        run: |
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Temporary sheng root build ${{ github.run_id }}" \
+            --notes "Temporary macOS root image chunks for device bring-up. Delete after download and verification." \
+            --prerelease
+          gh release upload "$TAG" "$RUNNER_TEMP/rootparts/"* --repo "$GITHUB_REPOSITORY"
