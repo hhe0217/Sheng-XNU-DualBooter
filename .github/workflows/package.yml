@@ -252,6 +252,14 @@ jobs:
           for tool in "$LLVM_HOST_PREFIX"/bin/llvm-*; do
             [ -x "$tool" ] && ln -sf "$tool" "$LLVM_HOST_TOOLS/$(basename "$tool")"
           done
+          # The preinstalled Homebrew llvm@20 has no ld.lld; the downloaded
+          # official LLVM 19 release does. Expose it for payload entry-patch assembly.
+          for tool in ld.lld lld ld64.lld; do
+            if [ -x "$LLVM_PREFIX/bin/$tool" ]; then
+              ln -sf "$LLVM_PREFIX/bin/$tool" "$LLVM_HOST_TOOLS/$tool"
+            fi
+          done
+          "$LLVM_HOST_TOOLS/ld.lld" --version >/dev/null
           echo "$LLVM_HOST_TOOLS" >> "$GITHUB_PATH"
           echo "LLVM_HOST_PREFIX=$LLVM_HOST_PREFIX" >> "$GITHUB_ENV"
 
