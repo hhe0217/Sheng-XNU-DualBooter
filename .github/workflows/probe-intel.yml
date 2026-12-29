@@ -1,0 +1,27 @@
+name: probe-intel-tools
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: macos-26-intel
+    steps:
+      - name: Inspect preinstalled toolchain
+        run: |
+          uname -a
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          echo '--- commands ---'
+          for t in cmake ninja dtc mtools mformat mcopy bison unifdef glslangValidator glslc go rustup rustc cargo ipsw make zstd openssl clang; do printf '%s: ' "$t"; command -v "$t" || true; done
+          echo '--- llvm prefixes ---'
+          for d in /usr/local/opt/llvm@20 /usr/local/opt/llvm /opt/homebrew/opt/llvm@20 /opt/homebrew/opt/llvm; do if [ -d "$d" ]; then echo "PREFIX $d"; ls -1 "$d/bin" 2>/dev/null | grep -E '^(clang|llvm-lib|llvm-rc|llvm-nm|llvm-objcopy|lld|lld-link|ld64.lld|ld.lld)$' || true; fi; done
+          echo '--- brew versions ---'
+          brew list --versions llvm@20 llvm lld rustup rust go cmake ninja dtc bison pkgconf mtools unifdef zstd openssl@3 glslang ipsw 2>/dev/null || true
+          echo '--- go paths ---'
+          ls -1 /usr/local/go/bin 2>/dev/null || true
+          echo '--- node etc ---'
+          which perl python3 perl5 || true
