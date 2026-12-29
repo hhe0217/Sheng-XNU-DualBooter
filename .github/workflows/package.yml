@@ -232,6 +232,14 @@ jobs:
           echo "LLVM_TOOLCHAIN=$LLVM_PREFIX" >> "$GITHUB_ENV"
           echo "NATIVE_METAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
           echo "UNIXNU_NATIVEMETAL_DIR=$(pwd)/NativeMetal" >> "$GITHUB_ENV"
+          # Host tools such as llvm-objcopy are needed by NativeMetal; expose only
+          # llvm-* tools so Xcode's clang and ld remain first on PATH.
+          LLVM_HOST_TOOLS="$RUNNER_TEMP/llvm-host-tools"
+          mkdir -p "$LLVM_HOST_TOOLS"
+          for tool in "$LLVM_PREFIX"/bin/llvm-*; do
+            [ -e "$tool" ] && ln -sf "$tool" "$LLVM_HOST_TOOLS/$(basename "$tool")"
+          done
+          echo "$LLVM_HOST_TOOLS" >> "$GITHUB_PATH"
 
           # Prebuilt ipsw CLI (avoid building a Go toolchain from source).
           IPSW_DIR="$RUNNER_TEMP/ipsw-bin"
