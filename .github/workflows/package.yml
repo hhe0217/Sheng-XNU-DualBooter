@@ -201,7 +201,7 @@ jobs:
           # Use tools already present in the macOS 26 Intel image where possible.
           # Only these small missing packages need Homebrew (the image already has
           # Xcode, LLVM 20 libraries, Rust/Rustup, CMake, Ninja, zstd, OpenSSL, pkgconf).
-          brew install dtc mtools bison glslang
+          brew install dtc mtools bison
           BISON_PREFIX=$(brew --prefix bison)
           # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
           {
@@ -246,6 +246,22 @@ jobs:
           chmod +x "$IPSW_PATH"
           echo "$(dirname "$IPSW_PATH")" >> "$GITHUB_PATH"
           export PATH="$(dirname "$IPSW_PATH"):$PATH"
+
+          # Prebuilt Khronos glslang for Vulkan shader validation; avoids
+          # compiling glslang + spirv-tools from source on Intel.
+          GLSLANG_DIR="$RUNNER_TEMP/glslang-bin"
+          mkdir -p "$GLSLANG_DIR"
+          GLSLANG_ARCHIVE="$RUNNER_TEMP/glslang.tar.gz"
+          curl -L --fail --retry 3 --connect-timeout 20 -o "$GLSLANG_ARCHIVE" \
+            https://github.com/KhronosGroup/glslang/releases/download/16.7.0/glslang-16.7.0-macos-universal-release.tar.gz
+          tar -xf "$GLSLANG_ARCHIVE" -C "$GLSLANG_DIR"
+          rm -f "$GLSLANG_ARCHIVE"
+          GLSLANG_PATH="$(find "$GLSLANG_DIR" -type f -name glslangValidator | head -n 1)"
+          [ -n "$GLSLANG_PATH" ] || { echo "glslangValidator not found in downloaded archive" >&2; exit 1; }
+          chmod +x "$GLSLANG_PATH"
+          echo "$(dirname "$GLSLANG_PATH")" >> "$GITHUB_PATH"
+          export PATH="$(dirname "$GLSLANG_PATH"):$PATH"
+          "$GLSLANG_PATH" --version >/dev/null
 
           RUST_CHANNEL="stable"
           if [ -f "NativeMetal/rust-toolchain.toml" ]; then
